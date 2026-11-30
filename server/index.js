@@ -15,7 +15,8 @@ export async function main(env = process.env) {
   const logger = createLogger(config.logLevel);
 
   const db = openDatabase(config.databaseFile, { log: (message) => logger.info(message) });
-  const store = createStore(db);
+    // La clé sert à déchiffrer les proxys du pont vers l'extension.
+  const store = createStore(db, { secretKey: config.secretKey });
 
   const { server, worker } = createApp({ config, store, logger, openBrowser, runCycle });
 

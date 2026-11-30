@@ -22,6 +22,7 @@ import {
   validateProxyEntry,
 } from './proxies.js';
 import { buildVisitSchedule, clicksAllowedToday, plannedCountForDay } from './schedule.js';
+import { createBridge } from './bridge.js';
 import { createScheduler } from './scheduler.js';
 import { createStore, publicVisit } from './store.js';
 import { describePlan, MAX_TARGETS, planTarget, validateTargetInput } from './targets.js';
@@ -92,7 +93,10 @@ export function createApp({
         if (!proxyId) return;
         const state = store.getProxyState(userId);
         store.recordProxyOutcome(proxyId, { ...outcome, disableAfter: state.disableAfter });
+        // L'extension peut désactiver un proxy après plusieurs échecs : la
+        // même règle s'applique, quel que soit le moteur qui a cliqué.
       },
+      delegateToExtension: config.delegateToExtension,
     });
     if (startWorker) worker.start();
   }
@@ -105,6 +109,13 @@ export function createApp({
   }
 
   /* --- état du serveur (public) --- */
+  /**
+   * Pont vers l'extension Chrome : elle réclame une visite, la fait depuis le
+   * navigateur de l'utilisateur, et rend compte. Le serveur reste la seule
+   * source de vérité — l'extension ne stocke rien.
+   */
+  const bridge = createBridge({ store, worker, timeZone: config.timeZone });
+
   route('GET', '/api/health', (req, res) => {
     const ownerExists = store.countUsers() > 0;
     sendJson(res, 200, {
@@ -127,8 +138,12 @@ export function createApp({
     if (!limit.allowed) throw new HttpError(429, `Trop de tentatives. Réessayez dans ${Math.ceil(limit.retryAfterSeconds / 60)} minutes.`);
     const body = await readJsonBody(req);
     const user = auth.register({ email: body.email, password: body.password, signupCode: body.signupCode });
-    auth.startSession(req, res, user);
-    sendJson(res, 201, { user: { id: user.id, email: user.email, role: user.role } });
+    const session = auth.startSession(req, res, user);
+    sendJson(res, 201, {
+      user: { id: user.id, email: user.email, role: user.role },
+      sessionToken: session.token,
+      expiresAt: session.expiresAt,
+    });
   }, { auth: false });
 
   route('POST', '/api/auth/login', async (req, res) => {
@@ -138,8 +153,15 @@ export function createApp({
     const body = await readJsonBody(req);
     const user = auth.login(body.email, body.password);
     loginLimiter.reset(ip);
-    auth.startSession(req, res, user);
-    sendJson(res, 200, { user: { id: user.id, email: user.email, role: user.role } });
+    const session = auth.startSession(req, res, user);
+    // `sessionToken` permet à l'extension de s'authentifier par en-tête : elle
+    // ne peut pas lire le cookie de session (`HttpOnly`, et voulu ainsi).
+    // Le navigateur, lui, continue d'utiliser le cookie et ignore ce champ.
+    sendJson(res, 200, {
+      user: { id: user.id, email: user.email, role: user.role },
+      sessionToken: session.token,
+      expiresAt: session.expiresAt,
+    });
   }, { auth: false });
 
   route('POST', '/api/auth/logout', (req, res) => {
@@ -224,6 +246,32 @@ export function createApp({
     if (!id) throw new HttpError(400, 'Identifiant de cible manquant.');
     if (!store.deleteTarget(user.id, id)) throw new HttpError(404, 'Cible introuvable.');
     sendJson(res, 200, { ok: true });
+  });
+
+  /* --- pont vers l'extension Chrome --- */
+  //
+  // Ces deux routes sont le contrat avec l'extension : elle sonde `next` en
+  // boucle quand une série tourne, puis renvoie `report`. Elles utilisent la
+  // même authentification que le reste de l'API (cookie ou jeton Bearer).
+  route('POST', '/api/bridge/next', (req, res, user) => {
+    // Reprise des visites réclamées puis abandonnées (onglet fermé).
+    bridge.releaseStale(user.id);
+    const work = bridge.claim(user.id);
+    if (!work) {
+      sendJson(res, 200, {
+        work: null,
+        // L'extension règle son délai de sondage là-dessus : inutile de
+        // frapper toutes les secondes quand rien n'est planifié.
+        retryAfterMs: 2000,
+      });
+      return;
+    }
+    sendJson(res, 200, { work });
+  });
+
+  route('POST', '/api/bridge/report', async (req, res, user) => {
+    const body = await readJsonBody(req);
+    sendJson(res, 200, bridge.report(user.id, body));
   });
 
   /* --- lancement --- */

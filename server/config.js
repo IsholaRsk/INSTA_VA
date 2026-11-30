@@ -80,6 +80,11 @@ export function loadConfig(env = process.env) {
     timeZone: resolveTimeZone(env.INSTAVA_TZ),
     sessionTtlDays: readInteger(env.INSTAVA_SESSION_DAYS, 30, { min: 1, max: 365 }),
     secureCookies: readFlag(env.INSTAVA_SECURE_COOKIES, null),
+    // Quand c'est activé, le moteur local ne réclame plus les visites : c'est
+    // l'extension Chrome qui les exécute (voir server/bridge.js). Utile quand
+    // le VPS n'a pas de Chromium ou quand on veut cliquer depuis sa propre
+    // session Instagram.
+    delegateToExtension: readFlag(env.INSTAVA_DELEGATE_EXTENSION, false),
     allowSignup: readFlag(env.INSTAVA_ALLOW_SIGNUP, true),
     signupCode: String(env.INSTAVA_SIGNUP_CODE || '').trim(),
     chromiumPath: String(env.CHROMIUM_PATH || '').trim() || null,

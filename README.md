@@ -102,6 +102,50 @@ Les champs sont à 16 px et 46 px de haut : en dessous, Safari iOS zoome tout se
 
 Sur iPhone : Safari → Partager → *Sur l’écran d’accueil*. Sur Android : Chrome → menu ⋮ → *Installer l’application*. La page se rafraîchit toutes les 15 secondes quand elle est visible ; le bot, lui, continue de tourner quand l’application est fermée.
 
+### Exécuter les clics du bot depuis son propre Chrome (pont extension)
+
+**Le problème que ça règle.** L'extension et le serveur étaient deux moteurs
+séparés : l'extension cliquait avec ses propres cibles locales, le serveur avec
+sa base. Lancer depuis l'application du téléphone ne donnait donc **rien à faire
+à l'extension** — elle n'était même pas au courant qu'une série tournait.
+
+**Le pont.** Dans le panneau de l'extension, une carte « Exécuter depuis ce
+navigateur » demande l'adresse du serveur (`69.10.53.68:8080`), l'e-mail et le
+mot de passe. Une fois connectée, l'extension **sonde** le serveur : elle
+réclame la visite suivante, la fait depuis *ton* Chrome (donc avec ta vraie
+session Instagram), puis rend compte. Les cibles, le plan et le journal restent
+sur le serveur : rien n'est dupliqué.
+
+Ce qui change concrètement :
+
+| | Sans pont | Avec le pont |
+|---|---|---|
+| Session Instagram | celle du VPS (souvent bloquée) | **la tienne**, déjà connectée |
+| Proxys | ceux du serveur | ceux du serveur, transmis à chaque visite |
+| Lancement | depuis l'interface | depuis l'interface, **exécuté par l'extension** |
+| Journal et barème | serveur | serveur *(inchangé)* |
+
+Points de conception, chacun couvert par un test :
+
+- **Le jeton, pas le cookie.** Le cookie de session est `HttpOnly`, donc
+  illisible depuis une extension. La connexion renvoie un `sessionToken` que
+  l'extension envoie en `Authorization: Bearer`. Même jeton, même vérification.
+- **Le serveur s'authentifie toujours.** Sans jeton, `/api/bridge/next` répond
+  401. Un compte ne peut pas rendre compte de la visite d'un autre.
+- **Une visite réservée n'est jamais servie deux fois** (`UPDATE … RETURNING`
+  atomique), donc deux onglets ne cliquent pas en double.
+- **Un onglet fermé en cours de route** ne bloque rien : la visite revient en
+  attente après 3 minutes.
+- **Un double envoi** (l'extension réessaie après une coupure) ne réécrit pas un
+  résultat déjà enregistré.
+- **Un échec ne gonfle pas le solde** : seul un clic réussi alimente
+  `daily_clicks`, donc le barème.
+- **`INSTAVA_DELEGATE_EXTENSION=true`** empêche le moteur du VPS de réclamer
+  les visites. À activer quand le VPS n'a pas de Chromium : sans cette garde, il
+  les marquait toutes en échec avant que l'extension puisse les prendre.
+
+L'extension continue de fonctionner **sans** connexion, avec ses cibles locales.
+
 ### Configuration
 
 Toutes les variables sont décrites dans [`.env.example`](.env.example). Les plus importantes :
@@ -114,6 +158,7 @@ Toutes les variables sont décrites dans [`.env.example`](.env.example). Les plu
 | `INSTAVA_SECRET_KEY` | clé de chiffrement des proxys | générée au premier démarrage |
 | `INSTAVA_SIGNUP_CODE` | code d’invitation à l’inscription | vide (inscriptions ouvertes) |
 | `INSTAVA_CONCURRENCY` | cycles Chromium simultanés | `2` |
+| `INSTAVA_DELEGATE_EXTENSION` | l'extension exécute au lieu du VPS | `false` |
 
 ### Installation
 

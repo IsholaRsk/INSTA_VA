@@ -43,9 +43,24 @@ export function createAuth({ store, config }) {
     return { userAgent: req.headers['user-agent'] || '', ip: req.socket?.remoteAddress || '' };
   }
 
-  function currentSession(req) {
+  /**
+   * Jeton de session, du cookie ou de l'en-tête `Authorization: Bearer`.
+   *
+   * Le cookie est `HttpOnly` : c'est exactement ce qu'on veut pour le web, mais
+   * une extension MV3 ne peut pas le lire depuis ses requêtes `fetch`. Elle
+   * s'authentifie donc par en-tête, avec le même jeton opaque — seule la façon
+   * de le transporter change, la vérification est identique (SHA-256 en base).
+   */
+  function sessionToken(req) {
     const cookies = parseCookies(req.headers.cookie);
-    const token = cookies[SESSION_COOKIE];
+    if (cookies[SESSION_COOKIE]) return cookies[SESSION_COOKIE];
+    const header = String(req.headers.authorization || '');
+    const match = header.match(/^Bearer\s+(.+)$/i);
+    return match ? match[1].trim() : null;
+  }
+
+  function currentSession(req) {
+    const token = sessionToken(req);
     if (!token) return null;
     const row = store.findSessionByTokenHash(sha256(token));
     if (!row) return null;
@@ -68,7 +83,10 @@ export function createAuth({ store, config }) {
     store.touchLogin(user.id);
     store.purgeExpiredSessions();
     res.setHeader('Set-Cookie', sessionCookie(token, config, Math.floor(ttlMs / 1000)));
-    return id;
+    // Le jeton n'est renvoyé qu'ici, à l'instant de la connexion, et seulement
+    // à un appelant déjà authentifié par mot de passe. Le cookie reste la voie
+    // normale ; c'est le pont vers l'extension qui a besoin de la valeur.
+    return { id, token, expiresAt };
   }
 
   function endSession(req, res) {

@@ -149,3 +149,30 @@ dialog p { color: var(--muted); font-size: 12px; line-height: 1.5; white-space: 
   .target-actions { margin-top: 4px; }
   .proxy-mode-row { grid-template-columns: 1fr; }
 }
+
+/* ----------------------------- pont vers le serveur ------------------------ */
+
+.bridge-card .field-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  margin-top: 10px;
+}
+.bridge-card .field-grid label { font-size: 11px; color: var(--muted, #9a9aa8); }
+.bridge-card .field-grid input {
+  width: 100%;
+  min-height: 42px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  background: rgba(255, 255, 255, .04);
+  color: inherit;
+  font: inherit;
+  /* 16px : en dessous, Safari iOS zoome au focus et le panneau devient illisible. */
+  font-size: 16px;
+}
+.bridge-card .field-grid input:focus { outline: none; border-color: #9a6ff0; }
+.bridge-card .button-row { display: flex; gap: 8px; margin-top: 12px; }
+.bridge-card .button-row button { flex: 1; }
+.bridge-card .badge.good { color: #4ade80; border-color: rgba(74, 222, 128, .35); background: rgba(74, 222, 128, .12); }
+.import-feedback.error { color: #f2767f; }

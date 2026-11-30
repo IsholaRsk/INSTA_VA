@@ -61,6 +61,10 @@ export function createWorker({
   onProxyOutcome = () => {},
   logger = console,
   onChange = () => {},
+  // Quand l'extension Chrome fait le travail, le moteur local ne doit PAS
+  // réclamer de visites : sans Chromium sur le VPS, il les marquerait toutes
+  // en échec et les consommerait avant que l'extension puisse les prendre.
+  delegateToExtension = false,
 }) {
   let starting = false;
   let running = false;
@@ -319,6 +323,8 @@ export function createWorker({
       store.pruneClicksBefore(limit);
       if (purged) logger.info(`Sessions expirées supprimées : ${purged}`);
     }
+    // Rien à faire ici : c'est l'extension qui exécute, via /api/bridge/next.
+    if (delegateToExtension) return;
     const slots = config.maxConcurrentCycles - active.size;
     if (slots <= 0) return;
     let launched = 0;
@@ -379,7 +385,9 @@ export function createWorker({
     },
     get activeCount() { return active.size; },
     get isRunning() { return running; },
-    get stats() { return { ...stats, active: active.size, browserAlive: Boolean(browserPromise) }; },
+    get stats() {
+      return { ...stats, active: active.size, browserAlive: Boolean(browserPromise), delegateToExtension };
+    },
     refreshRunStatus,
     approve(userId, visitId) {
       const visit = store.getVisit(userId, visitId);
