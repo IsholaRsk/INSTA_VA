@@ -169,6 +169,21 @@ export function App({ api = createApi() } = {}) {
     finally { setBusy(false); }
   };
 
+  const updateTarget = async (id, target) => {
+    setBusy(true);
+    try {
+      const result = await api.updateTarget({ id, ...target });
+      // `replanned` vient du serveur : il dit combien de visites en attente ont
+      // été recréées avec le nouveau plan. Le taire laisserait croire que le
+      // changement ne s'applique qu'au prochain lancement.
+      notify(result?.replanned
+        ? `Cible modifiée · ${result.replanned} visite(s) replanifiée(s).`
+        : 'Cible modifiée.');
+      refresh();
+    } catch (error) { notify(error.message, true); }
+    finally { setBusy(false); }
+  };
+
   const deleteTarget = async (id) => {
     setBusy(true);
     try {
@@ -281,7 +296,7 @@ export function App({ api = createApi() } = {}) {
         ),
       ),
       tab === 'cibles' && h(CiblesScreen, {
-        targets: data.targets, onCreate: createTarget, onDelete: deleteTarget, busy,
+        targets: data.targets, onCreate: createTarget, onUpdate: updateTarget, onDelete: deleteTarget, busy,
       }),
       tab === 'proxys' && h(ProxysScreen, {
         proxies: data.proxies, totals: data.proxyTotals,

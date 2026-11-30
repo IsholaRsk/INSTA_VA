@@ -77,30 +77,34 @@ export function SecondaryButton({ children, onClick = null, disabled = false, ke
 }
 
 /**
- * Formulaire d'ajout d'une cible Instagram.
+ * Formulaire d'une cible Instagram (ajout ou modification).
  *
- * Les trois modes correspondent à ce que le moteur sait réellement faire :
- *   - `goal`      : N clics enchaînés, en une série continue ;
- *   - `interval`  : N clics répartis sur D jours, sans plafond quotidien ;
- *   - `progressive`: une journée à la fois, en visant un palier du barème
- *     (100, 150, 200… clics/jour).
+ * Le **mode de lancement** n'est volontairement pas ici : il se choisit dans
+ * l'onglet « Lancer », au moment de démarrer. Le demander aussi à la création
+ * obligeait à le régler deux fois, et le second réglage écrasait le premier en
+ * silence. La cible ne porte donc que son identité : pseudo, lien, libellé.
  */
-export function TargetForm({ onSubmit = null, busy = false, maxTargets = 50 } = {}) {
-  const [pseudo, setPseudo] = useState('');
-  const [url, setUrl] = useState('');
-  const [label, setLabel] = useState('');
-  const [mode, setMode] = useState('goal');
-  const [clicks, setClicks] = useState('100');
-  const [days, setDays] = useState('7');
+export function TargetForm({ onSubmit = null, busy = false, maxTargets = 50, initial = null, submitLabel = null } = {}) {
+  // `initial` sert à l'édition : le formulaire s'ouvre pré-rempli avec ce que
+  // la cible contient déjà, plutôt que de forcer l'utilisateur à tout retaper.
+  const [pseudo, setPseudo] = useState(initial?.pseudo || '');
+  const [url, setUrl] = useState(initial?.url || '');
+  const [label, setLabel] = useState(initial?.link_label || '');
+  const [days, setDays] = useState(String(initial?.duration_days || 7));
 
   const submit = () => {
     if (!onSubmit) return;
+    // Création : le serveur exige un mode et un objectif. On envoie un plan
+    // neutre (objectif de 100 clics, le minimum du barème) ; le mode réellement
+    // utilisé est fixé dans « Lancer », qui met la cible à jour avant de
+    // démarrer. Édition : on conserve le plan existant pour ne pas le réinitialiser
+    // en changeant simplement le libellé.
     const target = {
       pseudo: pseudo.trim(),
       url: url.trim(),
       linkLabel: label.trim(),
-      mode: mode === 'progressive' ? 'goal' : mode,
-      executionTarget: Math.max(1, Math.floor(Number(clicks) || 0)),
+      mode: initial?.mode === 'interval' ? 'interval' : 'goal',
+      executionTarget: Number(initial?.execution_target) || 100,
       durationDays: Math.max(1, Math.floor(Number(days) || 7)),
     };
     onSubmit(target);
@@ -114,29 +118,16 @@ export function TargetForm({ onSubmit = null, busy = false, maxTargets = 50 } = 
     h(Field, { key: 'label', label: 'Libellé du bouton', hint: 'Laisse vide pour cliquer le lien principal.' },
       h(TextInput, { value: label, onInput: setLabel, placeholder: 'Acheter maintenant' })),
 
-    h(Field, { key: 'mode', label: 'Mode de lancement' },
-      h(Select, {
-        value: mode,
-        onInput: setMode,
-        options: [
-          { value: 'goal', label: 'Objectif — N clics d’affilée' },
-          { value: 'interval', label: 'Intervalle — N clics sur D jours' },
-          { value: 'progressive', label: 'Palier — viser un rang du barème' },
-        ],
-      })),
+    // À la création, aucun mode à régler : il sera choisi dans « Lancer ».
+    // En modification, la durée reste utile pour une cible en mode intervalle.
+    initial && h(Field, { key: 'days', label: 'Sur combien de jours (mode intervalle)' },
+      h(TextInput, { value: days, onInput: setDays, inputMode: 'numeric', placeholder: '7' })),
 
-    h('div', { className: 'field-row' },
-      h(Field, { key: 'clicks', label: 'Nombre de clics' },
-        h(TextInput, { value: clicks, onInput: setClicks, inputMode: 'numeric', placeholder: '100' })),
-      mode === 'interval' && h(Field, { key: 'days', label: 'Sur combien de jours' },
-        h(TextInput, { value: days, onInput: setDays, inputMode: 'numeric', placeholder: '7' })),
-    ),
-
-    mode === 'progressive' && h('p', { className: 'form-note' },
-      `Le bot enchaîne les clics jusqu’à atteindre l’objectif, puis s’arrête. Maximum ${maxTargets} cibles enregistrées.`),
+    h('p', { className: 'form-note' },
+      'Pour lancer, va dans l’onglet « Lancer » et choisis le mode : Objectif, Intervalle ou Palier.'),
 
     h(PrimaryButton, { key: 'submit', onClick: submit, busy, disabled: !pseudo.trim() || !url.trim() },
-      'Ajouter la cible'),
+      submitLabel || (initial ? 'Enregistrer les modifications' : 'Ajouter la cible')),
   );
 }
 

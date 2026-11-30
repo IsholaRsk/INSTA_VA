@@ -351,3 +351,11 @@ button { font: inherit; color: inherit; }
   .tab { padding: 8px 6px; }
   .tab span { font-size: 8px; }
 }
+
+/* --------------------------- cibles : modifier / supprimer --------------- */
+
+.row-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.row-actions .icon-button { width: 34px; height: 34px; border-radius: 50%; padding: 0; display: grid; place-items: center; font-size: 14px; }
+.row-actions .icon-button.active { border-color: var(--violet-soft); background: rgba(154, 111, 240, .16); color: var(--violet-soft); }
+.section-head .link { background: none; border: 0; color: var(--muted); font-size: 11.5px; cursor: pointer; padding: 4px 6px; }
+.section-head .link:hover { color: var(--text); }

@@ -22,6 +22,11 @@ export async function main(env = process.env) {
   // Un redémarrage ne doit pas laisser de visites « running » éternelles.
   const stale = store.resetStaleRunning(10);
   if (stale) logger.warn(`${stale} visite(s) interrompue(s) par le dernier arrêt marquée(s) en échec.`);
+  // Puis on referme les sessions dont plus aucune visite n'est ouverte : sans
+  // cela, elles restaient « en cours » pour toujours et bloquaient tout
+  // nouveau lancement, sans qu'aucun bouton ne permette de les arrêter.
+  const orphans = store.closeOrphanRuns();
+  if (orphans) logger.warn(`${orphans} session(s) terminée(s) refermée(s) au démarrage.`);
 
   await new Promise((resolve, reject) => {
     server.once('error', reject);
