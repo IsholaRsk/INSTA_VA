@@ -1,7 +1,7 @@
 import { h } from '../lib.js';
-import { earningsBreakdown, earningsForClicks, formatMoney, rateForTier, CLICKS_PER_TIER, TIER_RATE_START, BONUS_TIERS, TIER_RATE_AFTER_BONUS } from '../domain/earnings.js';
+import { TIERS, formatMoney, MIN_CLICKS_PER_DAY, EARNINGS_WINDOW_DAYS } from '../domain/earnings.js';
 import { formatNumber } from '../domain/format.js';
-import { IconBolt, IconGlobe, IconUser } from './icons.js';
+import { IconUser } from './icons.js';
 
 const card = (children) => h('section', { className: 'section' }, children);
 const row = (key, label, value) => h('div', { key, className: 'row-item' },
@@ -11,39 +11,48 @@ const row = (key, label, value) => h('div', { key, className: 'row-item' },
   ),
 );
 
-/** Onglet « Clics » : le barème complet, en clair, et le détail par cible. */
-export function ClicksScreen({ clicksTotal = 0, targets = [], todayTotal = 0 } = {}) {
-  const detail = earningsBreakdown(clicksTotal);
-  const paliers = [1, 2, 3, 4].map((tier) => {
-    const rate = rateForTier(tier);
-    const target = tier * CLICKS_PER_TIER;
-    return row(
-      `tier-${tier}`,
-      `${formatNumber((tier - 1) * CLICKS_PER_TIER + 1)} – ${formatNumber(target)} clics`,
-      `${formatMoney(rate)} par tranche${tier <= BONUS_TIERS ? ' (tarif de départ)' : ' (tarif réduit)'}`,
-    );
-  });
+/** Onglet « Gains » : les 14 paliers du barème, et où en est le compte. */
+export function ClicksScreen({ earnings = null, clicksTotal = 0, targets = [], todayTotal = 0 } = {}) {
+  const average = Number(earnings?.average || 0);
+  const current = earnings?.tier || null;
+  const next = earnings?.next || null;
 
-  return h('div', { className: 'secondary', style: { display: 'flex', flexDirection: 'column', gap: '16px' } },
+  return h('div', { className: 'stack' },
     card([
       h('div', { className: 'section-head', key: 'head' },
-        h('h2', null, 'Ton barème'),
-        h('span', { className: 'badge good' }, formatMoney(detail.earned)),
+        h('h2', null, 'Gain de la semaine'),
+        h('span', { className: `badge ${current ? 'good' : 'warn'}` }, current ? formatMoney(current.weekly) : '—'),
       ),
-      h('p', { className: 'empty', key: 'copy', style: { textAlign: 'left', padding: '0 0 12px' } },
-        `${TIER_RATE_START} $ par tranche de ${CLICKS_PER_TIER} clics, pendant les ${BONUS_TIERS} premières tranches. `
-        + `Ensuite ${TIER_RATE_AFTER_BONUS} $ par tranche. Aujourd’hui : ${formatNumber(todayTotal)} clic(s).`),
-      h('div', { className: 'row-list', key: 'rows' }, paliers),
+      h('div', { className: 'row-list', key: 'rows' },
+        row('avg', 'Moyenne par jour', `${formatNumber(Math.round(average))} clics`),
+        row('today', 'Aujourd’hui', `${formatNumber(todayTotal)} clics`),
+        row('tier', 'Palier tenu', current
+          ? `${formatNumber(current.min)} – ${formatNumber(current.max)} clics/jour`
+          : `moins de ${formatNumber(MIN_CLICKS_PER_DAY)} clics/jour`),
+        row('next', 'Palier suivant', next
+          ? `${formatMoney(next.weekly)}/semaine à ${formatNumber(next.min)} clics/jour`
+          : 'palier maximum atteint'),
+        row('total', 'Clics cumulés', `${formatNumber(clicksTotal)} clics`),
+      ),
+      h('p', { className: 'form-note', key: 'rule' },
+        `Le gain suit le palier tenu sur ${EARNINGS_WINDOW_DAYS} jours. Un pic isolé ne suffit pas : `
+        + `c’est la moyenne quotidienne qui compte. Le total du jour repart de zéro à minuit.`),
     ]),
 
     card([
-      h('div', { className: 'section-head', key: 'head' }, h('h2', null, 'Où en est le solde')),
-      h('div', { className: 'row-list', key: 'rows' },
-        row('total', 'Total de clics', `${formatNumber(detail.clicks)} clics`),
-        row('tiers', 'Tranches complétées', `${detail.tiers}`),
-        row('earned', 'Acquis', formatMoney(detail.earned)),
-        row('next', 'Prochaine tranche', `${formatMoney(detail.nextTierRate)} à ${formatNumber(detail.nextTierTarget)} clics`),
-        row('remain', 'Encore', `${formatNumber(detail.remainingInTier)} clics`),
+      h('div', { className: 'section-head', key: 'head' }, h('h2', null, 'Les 14 paliers')),
+      h('div', { className: 'tier-list', key: 'rows' },
+        TIERS.map((tier, index) => h('div', {
+          key: `tier-${index}`,
+          className: `tier-item${current && current.index === index ? ' active' : ''}`,
+        },
+          h('span', { className: 'tier-rank' }, String(index + 1).padStart(2, '0')),
+          h('div', { className: 'row-main' },
+            h('strong', null, `${formatNumber(tier.min)} à ${formatNumber(tier.max)} clics/jour`),
+            h('small', null, `${formatMoney(tier.weekly / 7)} par jour`),
+          ),
+          h('span', { className: 'tier-pay' }, formatMoney(tier.weekly)),
+        )),
       ),
     ]),
 
@@ -58,53 +67,6 @@ export function ClicksScreen({ clicksTotal = 0, targets = [], todayTotal = 0 } =
           )),
         )
         : h('p', { className: 'empty', key: 'empty' }, 'Aucune cible enregistrée.'),
-    ]),
-  );
-}
-
-/** Onglet « Bot » : état du moteur et des cibles. */
-export function BotScreen({ worker = null, targets = [], onLaunch = null, busy = false } = {}) {
-  const running = Boolean(worker?.running);
-  return h('div', { className: 'secondary', style: { display: 'flex', flexDirection: 'column', gap: '16px' } },
-    card([
-      h('div', { className: 'section-head', key: 'head' },
-        h('h2', null, 'Moteur'),
-        h('span', { className: `badge ${running ? 'good' : 'warn'}` }, running ? 'en marche' : 'à l’arrêt'),
-      ),
-      h('div', { className: 'row-list', key: 'rows' },
-        row('active', 'Cycles en cours', `${Number(worker?.active || 0)}`),
-        row('restarts', 'Fenêtres relancées', `${Number(worker?.restarts || 0)}`),
-        row('blocked', 'Blocages traversés', `${Number(worker?.blockedVisits || 0)}`),
-        row('failed', 'Visites échouées', `${Number(worker?.failedVisits || 0)}`),
-      ),
-    ]),
-
-    card([
-      h('div', { className: 'section-head', key: 'head' }, h('h2', null, 'Cibles actives')),
-      targets.length
-        ? h('div', { className: 'row-list', key: 'rows' },
-          targets.map((target) => h('div', { key: target.id, className: 'row-item' },
-            h('span', { className: 'row-icon' }, h(target.mode === 'goal' ? IconBolt : IconGlobe)),
-            h('div', { className: 'row-main' },
-              h('strong', null, target.pseudo || 'Cible'),
-              h('small', null, target.url ? String(target.url).slice(0, 46) : ''),
-            ),
-            h('span', { className: 'badge' }, target.mode === 'goal' ? 'objectif' : 'intervalle'),
-          )),
-        )
-        : h('p', { className: 'empty', key: 'empty' }, 'Aucune cible. Ajoute-en une depuis l’ancien tableau de bord.'),
-      onLaunch && h('button', {
-        key: 'launch',
-        type: 'button',
-        disabled: busy || !targets.length,
-        onClick: onLaunch,
-        style: {
-          marginTop: '14px', width: '100%', border: 0, borderRadius: '14px', padding: '14px',
-          background: 'linear-gradient(150deg, var(--violet-soft), var(--violet-deep))',
-          color: '#fff', fontWeight: 700, fontSize: '13px', cursor: busy ? 'not-allowed' : 'pointer',
-          opacity: busy || !targets.length ? .55 : 1,
-        },
-      }, busy ? 'Lancement…' : 'Lancer toutes les cibles'),
     ]),
   );
 }

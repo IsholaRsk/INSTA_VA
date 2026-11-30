@@ -1,10 +1,12 @@
 import { h } from '../lib.js';
-import { IconHome, IconCard, IconBolt, IconUser } from './icons.js';
+import { IconHome, IconCard, IconBolt, IconUser, IconGlobe, IconSend } from './icons.js';
 
 const TABS = [
   { id: 'home', label: 'Accueil', icon: IconHome },
-  { id: 'clicks', label: 'Clics', icon: IconCard },
-  { id: 'bot', label: 'Bot', icon: IconBolt },
+  { id: 'cibles', label: 'Cibles', icon: IconGlobe },
+  { id: 'proxys', label: 'Proxys', icon: IconSend },
+  { id: 'bot', label: 'Lancer', icon: IconBolt },
+  { id: 'clicks', label: 'Gains', icon: IconCard },
   { id: 'account', label: 'Compte', icon: IconUser },
 ];
 

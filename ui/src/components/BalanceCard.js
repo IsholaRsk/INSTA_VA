@@ -1,5 +1,5 @@
 import { h } from '../lib.js';
-import { earningsBreakdown, formatMoney, CLICKS_PER_TIER } from '../domain/earnings.js';
+import { formatMoney, MIN_CLICKS_PER_DAY, tierProgress } from '../domain/earnings.js';
 import { formatNumber, shortDate } from '../domain/format.js';
 import { IconTopUp } from './icons.js';
 
@@ -7,8 +7,13 @@ import { IconTopUp } from './icons.js';
  * La carte principale : le solde, qui augmente avec les clics.
  * La carte jaune derrière rappelle la seconde carte de la capture.
  */
-export function BalanceCard({ clicks = 0, user = null, onTopUp = null, now } = {}) {
-  const detail = earningsBreakdown(clicks);
+export function BalanceCard({ clicks = 0, dailyAverage = 0, user = null, onTopUp = null, now } = {}) {
+  // Le solde suit le palier tenu sur la semaine, pas le cumul de clics : un
+  // total élevé obtenu en un jour ne vaut pas le même montant que le même
+  // total tenu chaque jour.
+  const detail = tierProgress(dailyAverage);
+  const earned = detail.tier?.weekly ?? 0;
+  const target = detail.next ? detail.next.min : (detail.tier?.max ?? MIN_CLICKS_PER_DAY);
   const number = `•••• •••• •••• ${String(4821).padStart(4, '0')}`;
   return h('div', { className: 'card-stack' },
     h('div', { className: 'mini-card', 'aria-hidden': 'true' },
@@ -29,7 +34,7 @@ export function BalanceCard({ clicks = 0, user = null, onTopUp = null, now } = {
       h('div', { className: 'balance-body' },
         h('div', null,
           h('p', { className: 'balance-label' }, 'Solde'),
-          h('p', { className: 'balance-amount' }, formatMoney(detail.earned)),
+          h('p', { className: 'balance-amount' }, formatMoney(earned)),
         ),
         h('div', { style: { textAlign: 'right' } },
           h('p', { className: 'balance-meta' }, 'Validé le'),
@@ -38,16 +43,20 @@ export function BalanceCard({ clicks = 0, user = null, onTopUp = null, now } = {
       ),
       h('div', { className: 'tier' },
         h('div', { className: 'tier-labels' },
-          h('span', null, `${formatNumber(detail.inTier)} / ${CLICKS_PER_TIER} clics`),
-          h('span', null, `+${formatMoney(detail.nextTierRate)} à ${formatNumber(detail.nextTierTarget)} clics`),
+          h('span', null, detail.tier
+            ? `${formatNumber(Math.round(dailyAverage))} clics/jour`
+            : `${formatNumber(Math.round(dailyAverage))} / ${formatNumber(MIN_CLICKS_PER_DAY)} clics/jour`),
+          h('span', null, detail.next
+            ? `+${formatMoney(detail.next.weekly)} à ${formatNumber(target)} clics/jour`
+            : 'palier maximum'),
         ),
         h('div', {
           className: 'tier-track',
           role: 'progressbar',
           'aria-valuemin': 0,
-          'aria-valuemax': CLICKS_PER_TIER,
-          'aria-valuenow': detail.inTier,
-          'aria-label': `Progression vers la prochaine tranche : ${detail.inTier} clics sur ${CLICKS_PER_TIER}`,
+          'aria-valuemax': 100,
+          'aria-valuenow': Math.round(detail.progress * 100),
+          'aria-label': `Progression vers le palier suivant : ${Math.round(detail.progress * 100)} %`,
         },
           h('div', { className: 'tier-fill', style: { width: `${Math.round(detail.progress * 100)}%` } }),
         ),
@@ -70,15 +79,4 @@ export function BalanceCard({ clicks = 0, user = null, onTopUp = null, now } = {
       ),
     ),
   );
-}
-
-/** Détail du barème, réutilisé sur l'écran d'accueil et dans l'onglet Gains. */
-export function earningsLines(clicks) {
-  const detail = earningsBreakdown(clicks);
-  return [
-    { label: 'Tranches complétées', value: `${detail.tiers} × 250 clics` },
-    { label: 'Déjà acquis', value: formatMoney(detail.earned) },
-    { label: 'Prochaine tranche', value: `${formatMoney(detail.nextTierRate)} à ${formatNumber(detail.nextTierTarget)} clics` },
-    { label: 'Encore', value: `${formatNumber(detail.remainingInTier)} clics` },
-  ];
 }

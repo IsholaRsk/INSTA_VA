@@ -1,6 +1,5 @@
 import { h } from '../lib.js';
 import { formatNumber, timeAgo } from '../domain/format.js';
-import { earningsForClicks } from '../domain/earnings.js';
 import { IconHouse, IconGlobe } from './icons.js';
 
 const STATUS_LABELS = {

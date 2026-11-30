@@ -71,39 +71,47 @@ test('React est servi en local et exporte createElement', () => {
   assert.ok(!source.includes('react.development'), 'la version de développement ne doit pas être servie');
 });
 
-test('la carte de solde affiche 12 $ à 250 clics et 24 $ à 500 clics', async () => {
+test('la carte de solde affiche le gain du palier tenu', async () => {
   const { BalanceCard } = await import('../ui/src/components/BalanceCard.js');
-  const at250 = renderToStatic(BalanceCard({ clicks: 250, user: { email: 'nasara@exemple.com' } }));
-  assert.match(at250, /\$12\.00/, 'solde à 250 clics');
-  assert.match(at250, /Titulaire/);
-  assert.match(at250, /nasara/);
+  // 300 clics/jour tenus = palier 4 (252–300) = 36 $/semaine.
+  const at300 = renderToStatic(BalanceCard({ clicks: 2100, dailyAverage: 300, user: { email: 'nasara@exemple.com' } }));
+  assert.match(at300, /\$36\.00/, 'gain du palier 4');
+  assert.match(at300, /Titulaire/);
+  assert.match(at300, /nasara/);
 
-  const at500 = renderToStatic(BalanceCard({ clicks: 500, user: null }));
-  assert.match(at500, /\$24\.00/, 'solde à 500 clics');
+  // 120 clics/jour = palier 1, 15 $.
+  const at120 = renderToStatic(BalanceCard({ clicks: 840, dailyAverage: 120, user: null }));
+  assert.match(at120, /\$15\.00/, 'gain du palier 1');
 
-  const at0 = renderToStatic(BalanceCard({ clicks: 0 }));
+  // Sous 100 clics/jour, rien n'est acquis : on ne montre pas un faux solde.
+  const at0 = renderToStatic(BalanceCard({ clicks: 0, dailyAverage: 0 }));
   assert.match(at0, /\$0\.00/);
-  // La progression vers la tranche suivante est présente et accessible.
   assert.match(at0, /role="progressbar"/);
-  assert.match(at0, /aria-valuemax="250"/);
+  assert.match(at0, /aria-valuemax="100"/);
 });
 
-test('la barre de progression suit le nombre de clics dans la tranche', async () => {
+test('la barre de progression suit la moyenne quotidienne', async () => {
   const { BalanceCard } = await import('../ui/src/components/BalanceCard.js');
-  const html = renderToStatic(BalanceCard({ clicks: 125 }));
-  assert.match(html, /width:50%/, '125 clics = moitié de la tranche');
-  assert.match(html, /125 \/ 250 clics/);
+  // 125 clics/jour : palier 1 (100–150), à mi-chemin vers 150.
+  const html = renderToStatic(BalanceCard({ clicks: 875, dailyAverage: 125 }));
+  assert.match(html, /width:50%/, '125 sur 100–150 = moitié du palier');
+  assert.match(html, /125 clics\/jour/);
 });
 
-test('le barème complet est lisible dans l’onglet Clics', async () => {
+test('les 14 paliers du barème sont lisibles dans l’onglet Gains', async () => {
   const { ClicksScreen } = await import('../ui/src/components/Screens.js');
-  const html = renderToStatic(ClicksScreen({ clicksTotal: 620, todayTotal: 40, targets: [] }));
-  assert.match(html, /1 – 250 clics/, 'première tranche');
-  assert.match(html, /251 – 500 clics/);
-  assert.match(html, /501 – 750 clics/);
-  assert.match(html, /\$12\.00 par tranche \(tarif de départ\)/);
-  assert.match(html, /\$8\.00 par tranche \(tarif réduit\)/);
-  assert.match(html, /\$24\.00/, 'acquis à 620 clics');
+  const html = renderToStatic(ClicksScreen({
+    earnings: { average: 300, tier: { index: 3, min: 252, max: 300, weekly: 36 }, next: { index: 4, min: 302, max: 450, weekly: 46 } },
+    clicksTotal: 2100,
+    todayTotal: 300,
+    targets: [],
+  }));
+  assert.match(html, /100 à 150 clics\/jour/, 'premier palier');
+  // `toLocaleString('fr-FR')` insère une espace insécable dans « 2 252 ».
+  assert.match(html, /2\s?252 à 2\s?500 clics\/jour/, 'dernier palier');
+  assert.match(html, /\$246\.00/, 'gain du dernier palier');
+  assert.match(html, /\$36\.00/, 'gain du palier tenu');
+  assert.match(html, /\$46\.00/, 'palier suivant');
 });
 
 test('les quatre actions rapides et la barre d’onglets sont présentes', async () => {
@@ -114,7 +122,7 @@ test('les quatre actions rapides et la barre d’onglets sont présentes', async
     assert.ok(actions.includes(label), `action manquante : ${label}`);
   }
   const tabs = renderToStatic(TabBar({ active: 'clicks' }));
-  for (const label of ['Accueil', 'Clics', 'Bot', 'Compte']) {
+  for (const label of ['Accueil', 'Cibles', 'Proxys', 'Lancer', 'Gains', 'Compte']) {
     assert.ok(tabs.includes(label), `onglet manquant : ${label}`);
   }
   assert.match(tabs, /class="tab active" aria-current="page"/);
