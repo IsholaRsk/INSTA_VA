@@ -27,6 +27,28 @@ async function loadPlaywright() {
  * `npx playwright install chromium`; la variable CHROMIUM_PATH permet de
  * pointer vers un binaire système (image Docker, distribution minimale).
  */
+/**
+ * Types de requête qui ne portent jamais le lien à cliquer.
+ *
+ * Volontairement limité aux ressources lourdes et décoratives :
+ *   image / media / font  → des Mo par page, jamais un lien cliquable ;
+ *   stylesheet            → voir la note ci-dessous, il n'est PAS bloqué.
+ *
+ * Ce qui est exclu du blocage, et pourquoi :
+ *   document   la page elle-même, évidemment ;
+ *   script     le clic peut être un gestionnaire JS ; le bloquer ferait
+ *              échouer la mission, ce qui coûte plus cher que le Mo gagné ;
+ *   xhr/fetch  le lien en bio (`l.instagram.com/?u=…`) est parfois résolu
+ *              par une requête : un refus ferait rater la redirection ;
+ *   other      trop vague pour être bloqué sans risque.
+ *
+ * `stylesheet` n'y est pas non plus : la sélection du lien s'appuie sur
+ * `getComputedStyle` (display, visibility, opacity). Sans CSS, un élément
+ * masqué paraîtrait visible et le bot pourrait cliquer à côté. C'est la même
+ * décision que dans l'extension, où le blocage des CSS reste optionnel.
+ */
+const BLOCKED_RESOURCE_TYPES = new Set(['image', 'media', 'font']);
+
 export async function openBrowser({ chromiumPath = null, headless = true } = {}) {
   const playwright = await loadPlaywright();
   const launchOptions = {
@@ -117,8 +139,30 @@ export function clickableCollectorSource() {
       .replace(/\s+/g, ' ')
       .trim();
 
-    const isVisible = (element) => {
+    /**
+     * Mesure d'un élément dont les images ne sont pas chargées.
+     *
+     * Les images ne traversent plus le proxy (elles coûtent des Mo et ne
+     * portent jamais le libellé). Effet de bord : un lien `<a><img></a>` sans
+     * texte mesure alors 0 x 0 et disparaîtrait de la sélection — le bot
+     * conclurait « aucun lien cliquable » alors que le lien est bien là.
+     * On rend donc aux liens sans texte une surface plausible, pour qu'ils
+     * restent candidats : la mission prime sur le gain de trafic.
+     */
+    const sizeOf = (element) => {
       const rect = element.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) return rect;
+      const text = String(element.innerText || element.textContent || '').trim();
+      if (text) return rect;
+      // Un lien sans texte (image seule) garde une surface de repli.
+      const isLink = element.tagName === 'A' || element.getAttribute('role') === 'link';
+      if (!isLink) return rect;
+      return { ...rect, width: Math.max(rect.width, 1), height: Math.max(rect.height, 1),
+        top: rect.top, left: rect.left, bottom: rect.bottom || 1, right: rect.right || 1 };
+    };
+
+    const isVisible = (element) => {
+      const rect = sizeOf(element);
       const style = window.getComputedStyle(element);
       const rendered = typeof element.checkVisibility !== 'function'
         || element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
@@ -354,10 +398,25 @@ export async function runCycle({
       }
       try {
         await assertPublicRequestUrl(requestUrl);
-        await route.continue();
       } catch {
         await route.abort('blockedbyclient').catch(() => {});
+        return;
       }
+      // Réduction de la consommation proxy : ce qui ne peut pas porter le lien
+      // à cliquer ne traverse jamais le proxy. Le coût est facturé au Mo par le
+      // fournisseur, et une page Instagram en télécharge plusieurs.
+      //
+      // Le type est lu sur la requête, donc la décision est prise AVANT
+      // l'émission : rien n'est payé pour une ressource abandonnée.
+      // On ne bloque jamais `document` (la page elle-même), `script` (le clic
+      // est en JavaScript) ni `xhr`/`fetch` (le lien en bio se résout par une
+      // requête, et un refus ferait rater le clic — l'objectif du bot).
+      const type = route.request().resourceType();
+      if (BLOCKED_RESOURCE_TYPES.has(type)) {
+        await route.abort('blockedbyclient').catch(() => {});
+        return;
+      }
+      await route.continue();
     });
 
     const response = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: navigationTimeout });

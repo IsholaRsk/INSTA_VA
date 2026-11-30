@@ -1,4 +1,4 @@
-import { h } from '../lib.js';
+import { h, useState } from '../lib.js';
 import { formatNumber } from '../domain/format.js';
 import { TargetForm, ProxyForm, SecondaryButton } from './Forms.js';
 import { IconGlobe } from './icons.js';
@@ -13,8 +13,14 @@ const card = (key, children) => h('section', { key, className: 'section' }, chil
  * différence entre « 100 clics » saisis et « 100 clics/jour tenus ».
  */
 export function CiblesScreen({
-  targets = [], onCreate = null, onDelete = null, busy = false, maxTargets = 50,
+  targets = [], onCreate = null, onUpdate = null, onDelete = null,
+  busy = false, maxTargets = 50,
 } = {}) {
+  // Une cible à la fois en édition : sur un écran de téléphone, deux
+  // formulaires ouverts côte à côte sont ingérables.
+  const [editingId, setEditingId] = useState(null);
+  const editing = targets.find((target) => target.id === editingId) || null;
+
   return h('div', { className: 'stack' },
     card('list', [
       h('div', { className: 'section-head', key: 'head' },
@@ -33,13 +39,25 @@ export function CiblesScreen({
                 + (target.daily_minimum ? ` · ≥ ${formatNumber(target.daily_minimum)}/jour` : '')
                 + (target.mode === 'goal' ? ' · série continue' : ` · ${target.duration_days} j`)),
             ),
-            h('button', {
-              className: 'icon-button danger',
-              type: 'button',
-              'aria-label': `Supprimer ${target.pseudo || 'la cible'}`,
-              onClick: () => onDelete?.(target.id),
-              disabled: busy,
-            }, '×'),
+            h('div', { className: 'row-actions' },
+              h('button', {
+                className: `icon-button${editingId === target.id ? ' active' : ''}`,
+                type: 'button',
+                'aria-label': `Modifier ${target.pseudo || 'la cible'}`,
+                onClick: () => setEditingId(editingId === target.id ? null : target.id),
+                disabled: busy,
+              }, '✎'),
+              h('button', {
+                className: 'icon-button danger',
+                type: 'button',
+                'aria-label': `Supprimer ${target.pseudo || 'la cible'}`,
+                onClick: () => {
+                  if (editingId === target.id) setEditingId(null);
+                  onDelete?.(target.id);
+                },
+                disabled: busy,
+              }, '×'),
+            ),
           )),
         )
         : h('p', { className: 'empty', key: 'empty' },
@@ -47,8 +65,26 @@ export function CiblesScreen({
     ]),
 
     card('form', [
-      h('div', { className: 'section-head', key: 'head' }, h('h2', null, 'Ajouter une cible')),
-      h(TargetForm, { key: 'target-form', onSubmit: onCreate, busy, maxTargets }),
+      h('div', { className: 'section-head', key: 'head' },
+        h('h2', null, editing ? `Modifier « ${editing.pseudo} »` : 'Ajouter une cible'),
+        editing && h('button', {
+          key: 'cancel',
+          className: 'link',
+          type: 'button',
+          onClick: () => setEditingId(null),
+        }, 'Annuler'),
+      ),
+      // `key` change avec la cible éditée : React remonte le formulaire, donc
+      // les champs repartent des nouvelles valeurs au lieu de garder les
+      // anciennes dans leur état interne.
+      h(TargetForm, {
+        key: editing ? `edit-${editing.id}` : 'create',
+        initial: editing,
+        onSubmit: (target) => (editing ? onUpdate?.(editing.id, target) : onCreate?.(target)),
+        busy,
+        maxTargets,
+        submitLabel: editing ? 'Enregistrer les modifications' : null,
+      }),
     ]),
   );
 }

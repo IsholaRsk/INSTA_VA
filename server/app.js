@@ -168,6 +168,10 @@ export function createApp({
   });
 
   function saveTarget(user, body, existingId = null) {
+    // `validateTargetInput` renvoie TOUTES les colonnes du plan, y compris
+    // `effective_total` et `daily_minimum`. Une édition doit les réécrire :
+    // sans cela le moteur continuait de viser l'ancien total (100 clics
+    // demandés, 500 exécutés) tout en affichant la nouvelle valeur.
     const { data, plan } = validateTargetInput(body);
     if (!existingId && store.countTargets(user.id) >= MAX_TARGETS) {
       throw new HttpError(400, `Maximum ${MAX_TARGETS} cibles enregistrées.`);
@@ -176,7 +180,31 @@ export function createApp({
     const target = existingId
       ? store.updateTarget(user.id, existingId, data)
       : store.createTarget(user.id, data);
-    return { target: { ...target, description: describePlan(target) }, plan };
+    // Une session en cours a été planifiée avec l'ancien plan : ses visites en
+    // attente sont recréées à partir du nouveau, sinon l'édition reste sans
+    // effet jusqu'au prochain lancement.
+    const replanned = existingId ? replanActiveRun(user.id, target) : 0;
+    return { target: { ...target, description: describePlan(target) }, plan, replanned };
+  }
+
+  /**
+   * Recrée les visites en attente de la session active pour une cible modifiée.
+   *
+   * Seules les visites jamais commencées sont remplacées : celles déjà
+   * exécutées restent dans le journal (on ne réécrit pas l'histoire), et une
+   * visite en cours d'exécution n'est jamais annulée sous le moteur.
+   * Renvoie le nombre de visites replanifiées (0 s'il n'y a rien à faire).
+   */
+  function replanActiveRun(userId, target) {
+    const run = store.activeRun(userId);
+    if (!run) return 0;
+    const pending = store.countPendingVisits(run.id, target.id);
+    if (!pending) return 0;
+    store.replacePendingVisits(userId, run.id, target, {
+      startAt: Date.now() + 45 * 1000,
+    });
+    worker?.wake();
+    return pending;
   }
 
   route('POST', '/api/targets', async (req, res, user) => {
@@ -200,7 +228,11 @@ export function createApp({
 
   /* --- lancement --- */
   route('POST', '/api/start', async (req, res, user) => {
-    if (store.activeRun(user.id)) {
+    // On referme d'abord les sessions que plus aucune visite n'alimente : le
+    // refus ci-dessous doit dire la vérité, pas répéter un état périmé.
+    store.closeOrphanRuns(user.id);
+    const active = store.activeRun(user.id);
+    if (active) {
       throw new HttpError(409, 'Une session est déjà en cours. Arrêtez-la avant d’en lancer une autre.');
     }
     const body = await readJsonBody(req);

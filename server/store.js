@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { HttpError } from './errors.js';
+import { buildVisitSchedule } from './schedule.js';
 
 const ISO = () => new Date().toISOString();
 
@@ -211,8 +212,106 @@ export function createStore(db) {
       return publicRun(stmt('SELECT * FROM runs WHERE user_id = ? AND id = ?').get(userId, id));
     },
 
+    /**
+     * Session réellement en cours, ou null.
+     *
+     * Le statut stocké sur `runs` peut mentir : une visite annulée alors
+     * qu'aucune autre n'était ouverte laissait la session à `scheduled`, et
+     * l'utilisateur se voyait refuser tout nouveau lancement (« une session
+     * est déjà en cours ») sans pouvoir rien arrêter — `/api/stop` ne trouvait
+     * plus de visite à annuler. La vérité est donc dans `visits` : une session
+     * n'est active que s'il reste au moins une visite non terminée.
+     */
     activeRun(userId) {
-      return publicRun(stmt("SELECT * FROM runs WHERE user_id = ? AND status IN ('scheduled','running') LIMIT 1").get(userId));
+      return publicRun(stmt(`SELECT r.* FROM runs r
+        WHERE r.user_id = ? AND r.status IN ('scheduled','running')
+          AND EXISTS (
+            SELECT 1 FROM visits v WHERE v.run_id = r.id
+              AND v.status IN ('pending','running','approval_required')
+          )
+        ORDER BY r.created_at DESC LIMIT 1`).get(userId));
+    },
+
+    /**
+     * Ferme les sessions dont plus aucune visite n'est ouverte.
+     *
+     * Réparateur, pas correcteur : il s'exécute au démarrage et à chaque
+     * lancement, pour rattraper aussi les bases déjà bloquées. Une session
+     * dont toutes les visites ont été annulées devient `stopped` ; une session
+     * dont les visites sont terminées devient `completed`.
+     */
+    closeOrphanRuns(userId = null) {
+      const scope = userId ? 'AND r.user_id = ?' : '';
+      const params = userId ? [userId] : [];
+      // Base commune : sessions ouvertes, ayant des visites, dont AUCUNE n'est
+      // encore ouverte (ni en attente, ni en cours, ni à confirmer).
+      // Aucune condition « a des visites » : une session créée mais jamais
+      // remplie (cas d'un plantage entre les deux écritures) est justement la
+      // plus bloquante de toutes, puisqu'aucun bouton ne peut l'arrêter.
+      const orphans = `SELECT r.id FROM runs r
+        WHERE r.status IN ('scheduled','running') ${scope}
+          AND NOT EXISTS (SELECT 1 FROM visits v WHERE v.run_id = r.id
+                          AND v.status IN ('pending','running','approval_required'))`;
+      // Toutes annulées → `stopped`. Sinon (des visites ont abouti ou échoué)
+      // → `completed`, qui est la lecture juste d'une session terminée.
+      const stopped = stmt(`UPDATE runs SET status = 'stopped', finished_at = COALESCE(finished_at, ?)
+        WHERE id IN (${orphans}
+          AND NOT EXISTS (SELECT 1 FROM visits v WHERE v.run_id = r.id AND v.status IN ('success','failed')))`)
+        .run(ISO(), ...params);
+      const completed = stmt(`UPDATE runs SET status = 'completed', finished_at = COALESCE(finished_at, ?)
+        WHERE id IN (${orphans}
+          AND EXISTS (SELECT 1 FROM visits v WHERE v.run_id = r.id AND v.status IN ('success','failed')))`)
+        .run(ISO(), ...params);
+      return Number(stopped.changes || 0) + Number(completed.changes || 0);
+    },
+
+    /**
+     * Remplace les visites **jamais commencées** d'une cible par un nouveau
+     * plan. Les visites déjà exécutées restent : le journal ne se réécrit pas.
+     */
+    replacePendingVisits(userId, runId, target, { startAt = Date.now() } = {}) {
+      const pending = stmt(`SELECT id FROM visits WHERE run_id = ? AND target_id = ? AND status = 'pending'`)
+        .all(runId, target.id).map((row) => row.id);
+      if (!pending.length) return 0;
+      const times = buildVisitSchedule({
+        effectiveTotal: target.effective_total,
+        durationDays: target.mode === 'goal' ? 1 : target.duration_days,
+        startAt,
+      });
+      // Les visites supprimées libèrent leur numéro : on réattribue à partir de
+      // 0 pour que `visit_number` reste unique par (run, cible).
+      db.exec('BEGIN');
+      try {
+        for (const id of pending) stmt('DELETE FROM visits WHERE id = ?').run(id);
+        const insert = stmt(`INSERT INTO visits (id, run_id, user_id, target_id, pseudo_snapshot,
+                visit_number, scheduled_at, status)
+              VALUES (:id, :run_id, :user_id, :target_id, :pseudo_snapshot, :visit_number, :scheduled_at, 'pending')`);
+        // On repart du plus grand numéro jamais utilisé, pas du nombre de
+        // visites réussies : une visite échouée ou annulée occupe déjà son
+        // numéro, et la contrainte UNIQUE (run, cible, numéro) refuserait
+        // l'insertion. Réutiliser un numéro écraserait une ligne du journal.
+        const maxUsed = Number(stmt(`SELECT COALESCE(MAX(visit_number), 0) AS top FROM visits
+          WHERE run_id = ? AND target_id = ?`).get(runId, target.id)?.top || 0);
+        times.forEach((timestamp, index) => insert.run({
+          id: randomUUID(),
+          run_id: runId,
+          user_id: userId,
+          target_id: target.id,
+          pseudo_snapshot: target.pseudo,
+          visit_number: maxUsed + index + 1,
+          scheduled_at: new Date(timestamp).toISOString(),
+        }));
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
+      return times.length;
+    },
+
+    countPendingVisits(runId, targetId) {
+      return Number(stmt(`SELECT COUNT(*) AS total FROM visits
+        WHERE run_id = ? AND target_id = ? AND status = 'pending'`).get(runId, targetId)?.total || 0);
     },
 
     createRun(userId, { confirmClicks, targetSnapshot }) {
@@ -221,6 +320,15 @@ export function createStore(db) {
             VALUES (?, ?, 'scheduled', ?, ?, ?)`)
         .run(id, userId, confirmClicks ? 1 : 0, JSON.stringify(targetSnapshot), ISO());
       return this.getRun(userId, id);
+    },
+
+    /** Passe une visite en cours et marque sa session `running` dans la foulée. */
+    markVisitRunningAndRun(visitId) {
+      const marked = this.markVisitRunning(visitId);
+      if (!marked) return false;
+      const row = stmt('SELECT run_id FROM visits WHERE id = ?').get(visitId);
+      if (row?.run_id) stmt("UPDATE runs SET status = 'running' WHERE id = ? AND status = 'scheduled'").run(row.run_id);
+      return true;
     },
 
     setRunStatus(runId, status, finishedAt = null) {
@@ -302,6 +410,10 @@ export function createStore(db) {
         ? "UPDATE visits SET status = 'cancelled', completed_at = ? WHERE user_id = ? AND run_id = ? AND status IN ('pending','approval_required')"
         : "UPDATE visits SET status = 'cancelled', completed_at = ? WHERE user_id = ? AND status IN ('pending','approval_required')";
       const info = runId ? stmt(sql).run(ISO(), userId, runId) : stmt(sql).run(ISO(), userId);
+      // On referme tout de suite les sessions vidées : laisser une session
+      // « en cours » sans aucune visite à exécuter, c'est exactement le bug
+      // qui empêchait de relancer ensuite.
+      this.closeOrphanRuns(userId);
       return Number(info.changes || 0);
     },
 
