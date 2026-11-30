@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { HttpError } from './errors.js';
 import { buildVisitSchedule } from './schedule.js';
+import { decryptSecret } from './crypto.js';
 
 const ISO = () => new Date().toISOString();
 
@@ -86,7 +87,7 @@ export function publicRun(row) {
  * premier argument et filtrent dessus : aucune requête ne peut lire les
  * données d'un autre compte.
  */
-export function createStore(db) {
+export function createStore(db, { secretKey = null } = {}) {
   const stmt = (sql) => db.prepare(sql);
 
   /** Refuse tôt un paramètre non scalaire : l'erreur SQLite brute est illisible. */
@@ -484,6 +485,75 @@ export function createStore(db) {
     getProxy(userId, id) {
       const row = stmt('SELECT * FROM proxies WHERE user_id = ? AND id = ?').get(userId, id);
       return row ? publicProxy(row) : null;
+    },
+
+    /* ------------------------------ pont extension ----------------------------- */
+
+    /**
+     * Réserve la prochaine visite exécutable pour l'extension.
+     *
+     * Le `UPDATE ... RETURNING` rend la réservation atomique : deux onglets qui
+     * sondent en même temps ne peuvent pas recevoir la même visite.
+     */
+    claimNextVisit(userId) {
+      const events = stmt(`UPDATE visits SET status = 'running', started_at = ?
+        WHERE id = (
+          SELECT id FROM visits
+          WHERE user_id = ? AND status = 'pending' AND scheduled_at <= ?
+          ORDER BY scheduled_at ASC LIMIT 1
+        )
+        RETURNING *`).all(ISO(), userId, ISO());
+      const row = events[0];
+      if (!row) return null;
+      // La session doit refléter qu'un cycle tourne, comme pour le moteur local.
+      stmt("UPDATE runs SET status = 'running' WHERE id = ? AND status = 'scheduled'").run(row.run_id);
+      return publicVisit(row);
+    },
+
+    /** Remet une visite réclamée en attente (annulation ou compte rendu tardif). */
+    releaseVisit(visitId) {
+      const info = stmt(`UPDATE visits SET status = 'pending', started_at = NULL
+        WHERE id = ? AND status = 'running'`).run(visitId);
+      return Number(info.changes || 0) > 0;
+    },
+
+    /**
+     * Remet en attente les visites réclamées depuis trop longtemps.
+     *
+     * Un onglet fermé pendant un cycle laissait la visite en `running` pour
+     * toujours : plus jamais exécutée, et rien ne le signalait.
+     */
+    releaseStaleClaims(userId, threshold) {
+      const info = stmt(`UPDATE visits SET status = 'pending', started_at = NULL
+        WHERE user_id = ? AND status = 'running' AND started_at IS NOT NULL AND started_at < ?`)
+        .run(userId, threshold);
+      return Number(info.changes || 0);
+    },
+
+    /**
+     * Proxys de l'utilisateur au format d'import commun aux deux moteurs.
+     *
+     * Le mot de passe est déchiffré à la demande, jamais stocké côté extension.
+     */
+    bridgeProxyLines(userId) {
+      // Sans clé de chiffrement (tests, base isolée), on ne peut rien
+      // déchiffrer : renvoyer une liste vide vaut mieux que planter.
+      if (!secretKey) return [];
+      const rows = stmt('SELECT * FROM proxies WHERE user_id = ? AND enabled = 1 ORDER BY created_at, host').all(userId);
+      const lines = [];
+      for (const row of rows) {
+        try {
+          const secret = JSON.parse(decryptSecret(row.secret_box, secretKey));
+          const credentials = secret.username || secret.password
+            ? `${secret.username || ''}:${secret.password || ''}@`
+            : '';
+          lines.push(`${row.scheme || 'http'}://${credentials}${row.host}:${row.port}`);
+        } catch {
+          // Un proxy illisible ne doit pas priver l'utilisateur de tous les
+          // autres : on l'ignore silencieusement ici, la liste reste utilisable.
+        }
+      }
+      return lines;
     },
 
     /** Ligne interne (avec le secret chiffré), jamais exposée telle quelle. */

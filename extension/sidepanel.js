@@ -192,6 +192,13 @@ clearSelectionButton.addEventListener("click", clearTargetSelection);
 applyCountToAllButton.addEventListener("click", () => applyCommonValue("executionTarget"));
 applyDurationToAllButton.addEventListener("click", () => applyCommonValue("durationDays"));
 startButton.addEventListener("click", startRun);
+bridgeConnectButton?.addEventListener("click", connectBridge);
+bridgeDisconnectButton?.addEventListener("click", disconnectBridge);
+// Une pression sur Entrée dans le mot de passe déclenche la connexion : sur un
+// clavier de téléphone, viser le bouton est une source d'erreur.
+bridgePasswordInput?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") { event.preventDefault(); connectBridge(); }
+});
 stopButton.addEventListener("click", () => {
   stopRequested = true;
   if (activeTabId !== null) chromeCall(chrome.tabs.remove, activeTabId).catch(() => {});
@@ -207,6 +214,7 @@ window.addEventListener("pagehide", () => {
 initializeTargets();
 initializeTraffic();
 initializeProxies();
+initializeBridge();
 
 /** Charge la politique de trafic enregistrée et affiche les octets mesurés. */
 async function initializeTraffic() {
@@ -1900,7 +1908,9 @@ async function processTarget(target, runIndex, runCount, windowId, proxy, proxyP
       try { renderScreenshot(await captureScreen(activePageTabId)); } catch { /* la page peut se fermer pendant la navigation */ }
     }
     if (!stopRequested) addLog(`${target.pseudo} · cycle terminé`, "Lien cliqué et redirection attendue.");
-    return { status: "success", proxyActive };
+    // `clickLabel` remonte au serveur via le pont : c'est la trace de ce qui a
+    // réellement été cliqué, pas seulement du fait que le cycle a réussi.
+    return { status: "success", proxyActive, clickLabel: String(label || match.text || "") };
   } catch (error) {
     failure = error;
     throw error;
@@ -2885,6 +2895,237 @@ function askConfirmation(description) {
     dialog.addEventListener("cancel", onCancel);
     dialog.showModal();
   });
+}
+
+/* ------------------------ pont vers le serveur InstaVA --------------------- */
+
+// État du pont : l'adresse, le jeton (jamais le mot de passe) et un drapeau
+// pour que deux sondages ne tournent jamais en même temps.
+let bridgeClient = null;
+let bridgeSettings = { serverUrl: "", email: "", token: "" };
+let bridgeRunning = false;
+let bridgePoller = null;
+
+const bridgeServerInput = document.getElementById("bridgeServer");
+const bridgeEmailInput = document.getElementById("bridgeEmail");
+const bridgePasswordInput = document.getElementById("bridgePassword");
+const bridgeConnectButton = document.getElementById("bridgeConnect");
+const bridgeDisconnectButton = document.getElementById("bridgeDisconnect");
+const bridgeBadge = document.getElementById("bridgeBadge");
+const bridgeFeedback = document.getElementById("bridgeFeedback");
+
+function setBridgeFeedback(message, isError = false) {
+  if (!bridgeFeedback) return;
+  bridgeFeedback.hidden = !message;
+  bridgeFeedback.textContent = message || "";
+  bridgeFeedback.classList.toggle("error", Boolean(isError));
+}
+
+function renderBridgeState() {
+  const connected = Boolean(bridgeSettings.token && bridgeSettings.serverUrl);
+  if (bridgeBadge) {
+    bridgeBadge.textContent = connected
+      ? (bridgeRunning ? "connecté · en attente" : "connecté")
+      : "déconnecté";
+    bridgeBadge.classList.toggle("good", connected);
+  }
+  if (bridgeDisconnectButton) bridgeDisconnectButton.hidden = !connected;
+  if (bridgeConnectButton) bridgeConnectButton.textContent = connected ? "Reconnecter" : "Se connecter";
+  // Les identifiants ne sont jamais réaffichés après connexion.
+  if (bridgePasswordInput && connected) bridgePasswordInput.value = "";
+}
+
+/**
+ * Initialise le pont au chargement du panneau.
+ *
+ * On vérifie d'abord que le script `bridge-client.js` est bien chargé : s'il
+ * manque, le panneau doit rester utilisable en local plutôt que de planter au
+ * démarrage sur un `InstaVABridge` indéfini.
+ */
+async function initializeBridge() {
+  if (!globalThis.InstaVABridge) {
+    setBridgeFeedback("Pont indisponible : recharge l’extension.", true);
+    return;
+  }
+  await loadBridgeSettings();
+}
+
+async function loadBridgeSettings() {
+  try {
+    const stored = await chrome.storage.local.get(InstaVABridge.STORAGE_BRIDGE_KEY);
+    const saved = stored[InstaVABridge.STORAGE_BRIDGE_KEY] || {};
+    bridgeSettings = {
+      serverUrl: saved.serverUrl || "",
+      email: saved.email || "",
+      token: saved.token || "",
+    };
+  } catch {
+    bridgeSettings = { serverUrl: "", email: "", token: "" };
+  }
+  if (bridgeServerInput) bridgeServerInput.value = bridgeSettings.serverUrl;
+  if (bridgeEmailInput) bridgeEmailInput.value = bridgeSettings.email;
+  if (bridgeSettings.token) startBridgePolling();
+  renderBridgeState();
+}
+
+async function saveBridgeSettings(patch) {
+  bridgeSettings = { ...bridgeSettings, ...patch };
+  await chrome.storage.local.set({ [InstaVABridge.STORAGE_BRIDGE_KEY]: bridgeSettings });
+  renderBridgeState();
+}
+
+/**
+ * Connexion au serveur.
+ *
+ * Le mot de passe ne quitte jamais cet appel : seul le jeton de session est
+ * conservé, et il ne sert qu'à parler au serveur depuis l'extension.
+ */
+async function connectBridge() {
+  const serverUrl = InstaVABridge.normalizeServerUrl(bridgeServerInput?.value);
+  const email = String(bridgeEmailInput?.value || "").trim();
+  const password = String(bridgePasswordInput?.value || "");
+  if (!serverUrl) { setBridgeFeedback("Adresse invalide. Exemple : 69.10.53.68:8080", true); return; }
+  if (!email || !password) { setBridgeFeedback("Renseigne l’e-mail et le mot de passe.", true); return; }
+
+  setBridgeFeedback("Connexion…");
+  bridgeConnectButton.disabled = true;
+  try {
+    const response = await fetch(`${serverUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || `Erreur ${response.status}.`);
+    if (!payload.sessionToken) throw new Error("Le serveur n’a pas renvoyé de jeton de session.");
+    bridgePasswordInput.value = "";
+    await saveBridgeSettings({ serverUrl, email, token: payload.sessionToken });
+    bridgeClient = InstaVABridge.createBridgeClient({ serverUrl, token: payload.sessionToken });
+    setBridgeFeedback(`Connecté à ${serverUrl}.`);
+    startBridgePolling();
+  } catch (error) {
+    setBridgeFeedback(InstaVABridge.describeError(error), true);
+  } finally {
+    bridgeConnectButton.disabled = false;
+  }
+}
+
+async function disconnectBridge() {
+  bridgeRunning = false;
+  if (bridgePoller) { clearTimeout(bridgePoller); bridgePoller = null; }
+  await saveBridgeSettings({ token: "" });
+  bridgeClient = null;
+  setBridgeFeedback("Déconnecté. L’extension utilise de nouveau ses cibles locales.");
+}
+
+/**
+ * Boucle de sondage : réclame une visite, l'exécute, rend compte.
+ *
+ * Elle ne démarre que si un jeton existe. Rien n'est réclamé tant que
+ * l'utilisateur n'a pas lancé une série depuis l'application : le serveur
+ * répond « rien à faire » et la boucle attend.
+ */
+function startBridgePolling() {
+  if (bridgePoller) return;
+  const tick = async () => {
+    bridgePoller = null;
+    if (!bridgeSettings.token || !bridgeSettings.serverUrl) { renderBridgeState(); return; }
+    if (running) {
+      // Une série locale tourne : on ne mélange pas les deux moteurs.
+      bridgePoller = setTimeout(tick, 5000);
+      return;
+    }
+    let delay = InstaVABridge.DEFAULT_POLL_MS;
+    try {
+      if (!bridgeClient) {
+        bridgeClient = InstaVABridge.createBridgeClient({
+          serverUrl: bridgeSettings.serverUrl,
+          token: bridgeSettings.token,
+        });
+      }
+      const { work, retryAfterMs } = await bridgeClient.next();
+      delay = retryAfterMs || InstaVABridge.DEFAULT_POLL_MS;
+      if (work) {
+        await runBridgeWork(work);
+        delay = 500;
+      }
+      bridgeRunning = false;
+    } catch (error) {
+      bridgeRunning = false;
+      const message = InstaVABridge.describeError(error);
+      setBridgeFeedback(message, true);
+      // Jeton expiré : on cesse de sonder, l'utilisateur doit se reconnecter.
+      if (/reconnecte-toi/i.test(message)) {
+        await saveBridgeSettings({ token: "" });
+        bridgeClient = null;
+        renderBridgeState();
+        return;
+      }
+      delay = InstaVABridge.DEFAULT_ERROR_BACKOFF_MS;
+    }
+    renderBridgeState();
+    bridgePoller = setTimeout(tick, Math.max(500, delay));
+  };
+  bridgePoller = setTimeout(tick, 300);
+}
+
+/** Exécute une visite réclamée, puis rend toujours compte, même en cas d'erreur. */
+async function runBridgeWork(work) {
+  const { visit, target } = work;
+  bridgeRunning = true;
+  renderBridgeState();
+  const localTarget = {
+    pseudo: target.pseudo,
+    url: target.url,
+    linkLabel: target.linkLabel || "",
+    mode: "goal",
+    executionTarget: 1,
+    durationDays: 1,
+  };
+  setStatus(`Visite depuis le serveur : ${target.pseudo}`);
+  addLog(`Serveur · ${target.pseudo}`, `Visite planifiée par l’application (${new Date().toLocaleTimeString()}).`);
+  try {
+    const focusedTabs = await chromeCall(chrome.tabs.query, { active: true, lastFocusedWindow: true });
+    const windowId = focusedTabs[0]?.windowId;
+    // Les proxys viennent du serveur, au format d'import commun.
+    const proxies = (work.proxies || []).map(InstaVABridge.parseServerProxyLine).filter(Boolean);
+    const proxy = proxies.length ? proxies[Math.floor(Math.random() * proxies.length)] : null;
+    const outcome = await executeTargetRun(localTarget, 1, 1, windowId, proxy, null, { skipConfirm: true });
+    if (outcome.status === "success" || outcome.status === "blocked" || outcome.status === "challenged") {
+      await bridgeClient.report({
+        visitId: visit.id,
+        status: outcome.status === "success" ? "success" : "failed",
+        clickLabel: clickedLabelOf(outcome),
+        message: outcome.status === "success" ? "" : (outcome.error || "Page bloquée ou vérification demandée."),
+      });
+    } else if (outcome.status === "skipped") {
+      // Rien n'a été cliqué : on remet la visite en attente plutôt que de la
+      // compter comme un échec dont le proxy serait responsable.
+      await bridgeClient.report({ visitId: visit.id, status: "cancelled" });
+    } else {
+      await bridgeClient.report({
+        visitId: visit.id,
+        status: "failed",
+        message: outcome.error || "La visite n’a pas abouti.",
+      });
+    }
+  } catch (error) {
+    // Ne jamais laisser une visite réservée sans compte rendu : elle serait
+    // bloquée en « en cours » et jamais rejouée.
+    try {
+      await bridgeClient.report({ visitId: visit.id, status: "failed", message: error.message });
+    } catch { /* le serveur la reprendra après le délai d'expiration */ }
+    addLog(`Serveur · ${target.pseudo}`, error.message, true);
+  } finally {
+    bridgeRunning = false;
+    renderBridgeState();
+  }
+}
+
+/** Libellé cliqué, quel que soit le champ renvoyé par le moteur. */
+function clickedLabelOf(outcome) {
+  const value = outcome && (outcome.clickLabel || outcome.click_label || outcome.label);
+  return value ? String(value).slice(0, 120) : "";
 }
 
 function addLog(title, body, isError = false) {

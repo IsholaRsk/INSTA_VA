@@ -230,6 +230,36 @@
         <p class="hint">Formats acceptés : <code>host:port:user:pass</code>, <code>user:pass@host:port</code> ou <code>host:port</code> avec les identifiants communs. Le proxy activé est appliqué juste avant le clic, puis le réglage Chrome précédent est restauré après la redirection; Chrome l’applique à tout le profil pendant cette fenêtre. Les identifiants restent dans <code>chrome.storage.local</code> sur cet appareil, ne partent jamais vers un serveur et ne sont pas écrits dans les logs.</p>
       </section>
 
+      <!--
+        Pont vers le serveur : c'est ce qui fait exécuter par CE navigateur les
+        visites planifiées depuis l'interface web du bot.
+      -->
+      <section class="card bridge-card">
+        <div class="section-title">
+          <h2>Exécuter depuis ce navigateur</h2>
+          <span id="bridgeBadge" class="badge">déconnecté</span>
+        </div>
+        <p class="hint">
+          Connecte-toi au bot pour exécuter ici les visites que tu lances depuis
+          l’application du téléphone. Les cibles et le journal restent sur le
+          serveur : rien n’est dupliqué dans l’extension. Sans connexion, cette
+          extension continue de fonctionner avec ses cibles locales.
+        </p>
+        <div class="field-grid">
+          <label for="bridgeServer">Adresse du serveur</label>
+          <input id="bridgeServer" type="text" spellcheck="false" placeholder="69.10.53.68:8080" autocomplete="off">
+          <label for="bridgeEmail">E-mail du compte</label>
+          <input id="bridgeEmail" type="email" spellcheck="false" placeholder="toi@exemple.fr" autocomplete="username">
+          <label for="bridgePassword">Mot de passe</label>
+          <input id="bridgePassword" type="password" autocomplete="current-password">
+        </div>
+        <div class="button-row">
+          <button id="bridgeConnect" class="primary" type="button">Se connecter</button>
+          <button id="bridgeDisconnect" class="secondary" type="button" hidden>Se déconnecter</button>
+        </div>
+        <p id="bridgeFeedback" class="import-feedback" role="status" aria-live="polite" hidden></p>
+      </section>
+
       <section class="actions">
         <button id="startButton" class="primary" type="button">Lancer la sélection</button>
         <button id="stopButton" class="secondary" type="button" disabled>Arrêter</button>
@@ -272,6 +302,7 @@
     <script src="vendor/tesseract.min.js"></script>
     <script src="bot-utils.js"></script>
     <script src="traffic.js"></script>
+    <script src="bridge-client.js"></script>
     <script src="sidepanel.js"></script>
   </body>
 </html>
