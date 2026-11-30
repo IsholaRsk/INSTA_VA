@@ -5,7 +5,10 @@ import { QuickActions } from './components/QuickActions.js';
 import { ClicksByTarget, RecentActivity } from './components/ActivityList.js';
 import { TabBar } from './components/TabBar.js';
 import { LoginScreen } from './components/LoginScreen.js';
-import { ClicksScreen, BotScreen, AccountScreen } from './components/Screens.js';
+import { ClicksScreen, AccountScreen } from './components/Screens.js';
+import { CiblesScreen, ProxysScreen } from './components/CiblesScreen.js';
+import { LaunchPanel, WorkerStatus } from './components/BotPanel.js';
+import { earningsFromDailyClicks } from './domain/earnings.js';
 import { IconMenu, IconBell } from './components/icons.js';
 import { initials } from './domain/format.js';
 
@@ -20,7 +23,10 @@ export function App({ api = createApi() } = {}) {
   const [server, setServer] = useState(null);
   const [user, setUser] = useState(null);
   const [tab, setTab] = useState('home');
-  const [data, setData] = useState({ visits: [], clicksByTarget: [], clicksTotal: 0, todayTotal: 0, targets: [], worker: null });
+  const [data, setData] = useState({
+    visits: [], clicksByTarget: [], clicksTotal: 0, todayTotal: 0, targets: [],
+    worker: null, proxies: [], proxyTotals: null, dailyClicks: [], timeZone: null, today: null,
+  });
   const [toast, setToast] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -30,18 +36,24 @@ export function App({ api = createApi() } = {}) {
 
   const refresh = async () => {
     try {
-      const [visits, targets, health] = await Promise.all([
+      const [visits, targets, health, proxyList] = await Promise.all([
         api.visits().catch(() => ({})),
         api.targets().catch(() => ({ targets: [] })),
         api.health().catch(() => null),
+        api.proxies().catch(() => ({ proxies: [], totals: null })),
       ]);
       setData({
         visits: visits.visits || [],
         clicksByTarget: visits.clicksByTarget || [],
         clicksTotal: Number(visits.clicksTotal || 0),
         todayTotal: Number(visits.todayTotal || 0),
+        today: visits.today || null,
         targets: targets.targets || [],
         worker: health?.worker || null,
+        proxies: proxyList.proxies || [],
+        proxyTotals: proxyList.totals || null,
+        dailyClicks: (visits.clicksByTarget || []).flatMap((item) => item.history || []),
+        timeZone: health?.timeZone || null,
       });
     } catch (error) {
       notify(error.message, true);
@@ -103,13 +115,85 @@ export function App({ api = createApi() } = {}) {
     setStatus('anonymous');
   };
 
-  const launch = async () => {
-    const ids = data.targets.filter((target) => target.enabled !== false).map((target) => target.id);
-    if (!ids.length) { notify('Ajoute d’abord une cible.', true); return; }
+  /**
+   * Lancement : le mode choisi s'applique à toutes les cibles enregistrées.
+   * « palier » n'est pas un mode du moteur, c'est un objectif quotidien : on
+   * l'envoie donc comme une cible de type « objectif » avec le nombre de clics
+   * visés, ce que le moteur sait exécuter sans plafond.
+   */
+  const launch = async (options = {}) => {
+    const targets = data.targets.filter((target) => target.enabled !== false);
+    if (!targets.length) { notify('Ajoute d’abord une cible.', true); return; }
     setBusy(true);
     try {
-      const result = await api.start(ids, false);
-      notify(`${result.targets?.length || ids.length} cible(s) programmée(s).`);
+      if (options.executionTarget) {
+        // On met à jour le plan de chaque cible avant de lancer, sinon le
+        // moteur rejouerait l'ancien nombre de clics.
+        for (const target of targets) {
+          await api.updateTarget({
+            id: target.id,
+            pseudo: target.pseudo,
+            url: target.url,
+            linkLabel: target.link_label || '',
+            mode: options.mode === 'interval' ? 'interval' : 'goal',
+            executionTarget: options.executionTarget,
+            durationDays: options.durationDays || target.duration_days || 1,
+          });
+        }
+      }
+      const result = await api.start(targets.map((target) => target.id), false);
+      notify(`${result.targets?.length || targets.length} cible(s) programmée(s).`);
+      refresh();
+    } catch (error) { notify(error.message, true); }
+    finally { setBusy(false); }
+  };
+
+  const stop = async () => {
+    setBusy(true);
+    try {
+      const result = await api.stop();
+      notify(result.message || 'Arrêt demandé.');
+      refresh();
+    } catch (error) { notify(error.message, true); }
+    finally { setBusy(false); }
+  };
+
+  const createTarget = async (target) => {
+    setBusy(true);
+    try {
+      await api.addTarget(target);
+      notify(`Cible « ${target.pseudo} » ajoutée.`);
+      setTab('cibles');
+      refresh();
+    } catch (error) { notify(error.message, true); }
+    finally { setBusy(false); }
+  };
+
+  const deleteTarget = async (id) => {
+    setBusy(true);
+    try {
+      await api.removeTarget(id);
+      notify('Cible supprimée.');
+      refresh();
+    } catch (error) { notify(error.message, true); }
+    finally { setBusy(false); }
+  };
+
+  const importProxies = async (text) => {
+    setBusy(true);
+    try {
+      const result = await api.importProxies(text);
+      notify(result.message || `${result.added} proxy(s) importé(s).`);
+      refresh();
+    } catch (error) { notify(error.message, true); }
+    finally { setBusy(false); }
+  };
+
+  const clearProxies = async () => {
+    setBusy(true);
+    try {
+      const result = await api.clearProxies();
+      notify(result.message || 'Liste vidée.');
       refresh();
     } catch (error) { notify(error.message, true); }
     finally { setBusy(false); }
@@ -118,6 +202,13 @@ export function App({ api = createApi() } = {}) {
   const byTarget = useMemo(
     () => data.clicksByTarget.map((item) => ({ ...item })),
     [data.clicksByTarget],
+  );
+
+  // Historique journalier consolidé : le bilan du barème se calcule sur la
+  // moyenne, jamais sur la seule journée en cours (un pic isolé ne paie pas).
+  const earnings = useMemo(
+    () => earningsFromDailyClicks(byTarget.flatMap((item) => item.history || [])),
+    [byTarget],
   );
 
   if (status === 'loading') {
@@ -151,7 +242,7 @@ export function App({ api = createApi() } = {}) {
     ),
 
     h('div', { className: 'wallet' },
-      h(BalanceCard, { clicks: data.clicksTotal, user, onTopUp: launch, now: new Date() }),
+      h(BalanceCard, { clicks: data.clicksTotal, dailyAverage: earnings.average, user, onTopUp: launch, now: new Date() }),
       h(QuickActions, {
         busy,
         onRun: launch,
@@ -165,8 +256,37 @@ export function App({ api = createApi() } = {}) {
       tab === 'home' && h(ClicksByTarget, { targets: byTarget, onViewAll: () => setTab('clicks') }),
       tab === 'home' && h(RecentActivity, { visits: data.visits }),
 
-      tab === 'clicks' && h(ClicksScreen, { clicksTotal: data.clicksTotal, targets: byTarget, todayTotal: data.todayTotal }),
-      tab === 'bot' && h(BotScreen, { worker: data.worker, targets: data.targets, onLaunch: launch, busy }),
+      tab === 'clicks' && h(ClicksScreen, { earnings, clicksTotal: data.clicksTotal, targets: byTarget, todayTotal: data.todayTotal }),
+      tab === 'bot' && h('div', { className: 'stack' },
+        h(LaunchPanel, {
+          targets: data.targets,
+          dailyAverage: earnings.average,
+          busy,
+          running: Boolean(data.worker?.running),
+          onLaunch: launch,
+          onStop: stop,
+        }),
+        h('section', { className: 'section' },
+          h('div', { className: 'section-head' }, h('h2', null, 'Moteur')),
+          h('div', { className: 'row-list' },
+            h(WorkerStatus, { worker: data.worker }),
+            h('div', { className: 'row-item' },
+              h('div', { className: 'row-main' },
+                h('strong', null, 'Clics aujourd’hui'),
+                h('small', null, `Remis à zéro à minuit · ${data.timeZone || 'fuseau du serveur'}`),
+              ),
+              h('span', { className: 'row-amount' }, String(data.todayTotal)),
+            ),
+          ),
+        ),
+      ),
+      tab === 'cibles' && h(CiblesScreen, {
+        targets: data.targets, onCreate: createTarget, onDelete: deleteTarget, busy,
+      }),
+      tab === 'proxys' && h(ProxysScreen, {
+        proxies: data.proxies, totals: data.proxyTotals,
+        onImport: importProxies, onClear: clearProxies, busy,
+      }),
       tab === 'account' && h(AccountScreen, { user, onSignOut: signOut, server }),
     ),
 

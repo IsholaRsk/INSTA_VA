@@ -246,3 +246,108 @@ button { font: inherit; color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+/* ------------------------- formulaires (mobile first) ---------------------- */
+
+/* 16px sur les champs : en dessous, Safari iOS zoome tout seul au focus et
+   l'utilisateur se retrouve avec un formulaire à moitié hors de l'écran. */
+.stack { display: flex; flex-direction: column; gap: 16px; }
+
+.form { display: flex; flex-direction: column; gap: 14px; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field-label { font-size: 11px; color: var(--muted); font-weight: 600; letter-spacing: .01em; }
+.field-hint { font-size: 10.5px; color: var(--muted-2); }
+.field-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
+
+.input {
+  width: 100%;
+  min-height: 46px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  font-size: 16px;
+  font-family: inherit;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.input::placeholder { color: var(--muted-2); }
+.input:focus { outline: none; border-color: var(--violet-soft); box-shadow: 0 0 0 3px rgba(154, 111, 240, .18); }
+.textarea { min-height: 132px; resize: vertical; line-height: 1.5; font-size: 15px; }
+.select { background-image: none; }
+
+.btn {
+  width: 100%;
+  min-height: 48px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  padding: 13px 16px;
+  transition: transform .16s ease, opacity .16s ease, background .16s ease;
+}
+.btn:active { transform: scale(.985); }
+.btn:disabled { opacity: .5; cursor: not-allowed; transform: none; }
+.btn-violet { background: linear-gradient(150deg, var(--violet-soft), var(--violet-deep)); color: #fff; }
+.btn-ghost { background: var(--surface-2); border-color: var(--line-strong); color: var(--text); }
+.btn + .btn { margin-top: 8px; }
+
+.form-note { font-size: 11px; color: var(--muted-2); line-height: 1.55; margin: 0; }
+
+.icon-button.danger { color: var(--red); border-color: rgba(242, 118, 127, .3); background: rgba(242, 118, 127, .08); font-size: 18px; line-height: 1; }
+
+/* --------------------------- cibles : lignes ------------------------------- */
+
+.target-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.target-row:last-child { border-bottom: 0; }
+.target-meta { display: block; margin-top: 5px; color: var(--muted-2); font-size: 10.5px; }
+
+/* --------------------------- lancement : modes ----------------------------- */
+
+.mode-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
+.mode-card {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 5px;
+  padding: 12px 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color .18s ease, background .18s ease;
+}
+.mode-card strong { font-size: 11.5px; font-weight: 650; }
+.mode-card small { font-size: 9.5px; color: var(--muted-2); line-height: 1.4; }
+.mode-card.active { border-color: var(--violet-soft); background: rgba(154, 111, 240, .12); }
+.mode-icon { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: rgba(255, 255, 255, .06); }
+.mode-icon svg { width: 14px; height: 14px; }
+
+.tier-mini { margin-top: 14px; padding: 12px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--line); }
+.tier-mini .tier-labels { opacity: .9; }
+.tier-foot { margin: 8px 0 0; font-size: 10.5px; color: var(--muted-2); line-height: 1.5; }
+.launch-actions { margin-top: 14px; }
+
+/* ---------------------------- gains : paliers ------------------------------ */
+
+.tier-list { display: flex; flex-direction: column; gap: 2px; }
+.tier-item {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 10px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+}
+.tier-item.active { background: rgba(154, 111, 240, .12); border-color: rgba(154, 111, 240, .35); }
+.tier-rank { font-size: 10px; font-weight: 700; color: var(--muted-2); font-variant-numeric: tabular-nums; width: 18px; flex: none; }
+.tier-item.active .tier-rank { color: var(--violet-soft); }
+.tier-pay { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Six onglets : on resserre au lieu de laisser la barre déborder. */
+.tab { padding: 8px 9px; }
+.tab span { font-size: 8.5px; }
+
+@media (max-width: 380px) {
+  .mode-grid { grid-template-columns: 1fr; }
+  .tab { padding: 8px 6px; }
+  .tab span { font-size: 8px; }
+}

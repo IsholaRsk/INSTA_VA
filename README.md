@@ -77,7 +77,20 @@ L’extension MV3 ne s’installe pas dans Chrome mobile. Pour piloter le bot de
 
 ### L’application mobile
 
-La PWA de `public/` sert d’écran de contrôle : connexion, création et modification des cibles, choix du mode (intervalle en jours ou objectif), lancement, arrêt, bouton **Confirmer & cliquer** pour les clics sensibles, et le **journal quotidien** en barres montrant les 14 derniers jours.
+La PWA de `public/` sert d’écran de contrôle, pensé pour le pouce. Six onglets :
+
+| Onglet | Ce qu’on y fait |
+|---|---|
+| **Accueil** | le gain de la semaine, les clics du jour, l’activité récente |
+| **Cibles** | ajouter un pseudo, un lien et un libellé de bouton ; supprimer une cible |
+| **Proxys** | coller la liste du fournisseur (`hôte:port:identifiant:motdepasse`), la remplacer ou la vider |
+| **Lancer** | choisir le mode (**Objectif**, **Intervalle** ou **Palier**), le nombre de clics par jour, puis démarrer ou arrêter |
+| **Gains** | les 14 paliers du barème et la position du compte |
+| **Compte** | e-mail, rôle, fuseau, déconnexion |
+
+**Le barème.** 14 paliers de clics **par jour**, chacun payé un forfait **par semaine** : de 100–150 clics/jour → 15 $ à 2252–2500 clics/jour → 246 $. Sous 100 clics/jour, rien n’est acquis. Le gain suit le palier **tenu sur 7 jours** : un pic isolé ne suffit pas, c’est la moyenne quotidienne qui compte (les jours sans activité comptent zéro). Le **total du jour repart de zéro à minuit** dans le fuseau `INSTAVA_TZ` (Africa/Porto-Novo par défaut), l’historique restant conservé pour le calcul de la moyenne.
+
+Les champs sont à 16 px et 46 px de haut : en dessous, Safari iOS zoome tout seul au focus et le formulaire sort de l’écran.
 
 Sur iPhone : Safari → Partager → *Sur l’écran d’accueil*. Sur Android : Chrome → menu ⋮ → *Installer l’application*. La page se rafraîchit toutes les 15 secondes quand elle est visible ; le bot, lui, continue de tourner quand l’application est fermée.
 

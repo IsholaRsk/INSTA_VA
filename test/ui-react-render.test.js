@@ -79,10 +79,15 @@ test('l’application complète se monte et affiche le solde calculé', async ()
     me: async () => ({ user: { email: 'nasara@exemple.com', role: 'owner' } }),
     visits: async () => ({
       visits: [{ id: 'v1', status: 'success', pseudo_snapshot: 'Boutique', result: { click_label: 'Acheter' }, completed_at: new Date().toISOString() }],
-      clicksByTarget: [{ target_id: 't1', pseudo: 'Boutique', today: 40, clicksTotal: 500 }],
-      clicksTotal: 500,
-      todayTotal: 40,
+      // Sept jours à 300 clics : palier 4 tenu, donc 36 $/semaine.
+      clicksByTarget: [{
+        target_id: 't1', pseudo: 'Boutique', today: 300, clicksTotal: 2100,
+        history: Array.from({ length: 7 }, (_, index) => ({ day: `2026-11-0${index + 1}`, clicks: 300 })),
+      }],
+      clicksTotal: 2100,
+      todayTotal: 300,
     }),
+    proxies: async () => ({ proxies: [{ id: 'p1', label: 'Rayobyte', host: 'us.rayobyte.com', port: 8000, enabled: true }], totals: { gateways: 1, served: 1 } }),
     targets: async () => ({ targets: [{ id: 't1', pseudo: 'Boutique', url: 'https://exemple.fr', mode: 'goal' }] }),
     start: async () => ({ targets: [{ pseudo: 'Boutique', visits: 4 }] }),
     login: async () => ({ user: { email: 'nasara@exemple.com' } }),
@@ -101,14 +106,14 @@ test('l’application complète se monte et affiche le solde calculé', async ()
 
     const text = container.textContent;
     assert.match(text, /Bonjour nasara/, 'salutation personnalisée');
-    assert.match(text, /\$24\.00/, 'le solde affiché correspond à 500 clics');
+    assert.match(text, /\$36\.00/, 'le solde correspond au palier tenu (300 clics/jour)');
     assert.match(text, /Boutique/, 'la cible apparaît');
-    assert.match(text, /40 clic\(s\) aujourd’hui/, 'les clics du jour sont affichés');
+    assert.match(text, /300 clic\(s\) aujourd’hui/, 'les clics du jour sont affichés');
     // Les quatre actions et la navigation basse sont rendues.
     for (const label of ['Lancer', 'Actualiser', 'Proxys', 'Plus']) {
       assert.ok(text.includes(label), `action manquante : ${label}`);
     }
-    for (const label of ['Accueil', 'Clics', 'Bot', 'Compte']) {
+    for (const label of ['Accueil', 'Cibles', 'Proxys', 'Lancer', 'Gains', 'Compte']) {
       assert.ok(text.includes(label), `onglet manquant : ${label}`);
     }
     // Aucun message d'erreur de chargement.

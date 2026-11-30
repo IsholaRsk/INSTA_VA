@@ -37,5 +37,19 @@ export function createApi(fetchImpl = globalThis.fetch) {
     targets: () => request('/api/targets'),
     proxies: () => request('/api/proxies'),
     start: (targetIds, confirmClicks) => request('/api/start', { method: 'POST', body: { targetIds, confirmClicks } }),
+    stop: (runId = null) => request('/api/stop', { method: 'POST', body: { runId } }),
+    approve: (visitId) => request('/api/approve', { method: 'POST', body: { visitId } }),
+
+    // Cibles : création, mise à jour, suppression.
+    addTarget: (target) => request('/api/targets', { method: 'POST', body: target }),
+    updateTarget: (target) => request('/api/targets', { method: 'PATCH', body: target }),
+    removeTarget: (id) => request(`/api/targets?id=${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+    // Proxys : import en masse (une ligne par proxy), suppression.
+    importProxies: (text, options = {}) => request('/api/proxies', { method: 'POST', body: { text, ...options } }),
+    removeProxy: (id) => request(`/api/proxies?id=${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    clearProxies: () => request('/api/proxies?id=all', { method: 'DELETE' }),
+    testProxies: () => request('/api/proxies/test', { method: 'POST', body: {} }),
+    proxyState: (state) => request('/api/proxies', { method: 'PATCH', body: { state } }),
   };
 }
