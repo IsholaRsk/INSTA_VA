@@ -19,6 +19,25 @@ Tout tient sur un seul serveur : Node.js, Chromium, une base SQLite. **Aucun ser
 
 ---
 
+## 2 bis. Tout installer en une commande
+
+Si tu ne veux rien faire à la main, un script enchaîne l'installation complète (Docker, pare-feu, code, configuration, HTTPS) :
+
+```bash
+ssh root@IP_DU_VPS
+apt update && apt install -y curl
+curl -fsSL https://raw.githubusercontent.com/IsholaRsk/INSTA_VA/main/deploy/install.sh -o install.sh
+bash install.sh bot.tondomaine.fr toi@mondomaine.fr
+```
+
+Remplace `bot.tondomaine.fr` par ton sous-domaine (il doit déjà pointer vers l'IP du VPS) et `toi@mondomaine.fr` par ton courriel (facultatif, pour Let's Encrypt).
+
+Le script est **idempotent** : le relancer met le bot à jour sans toucher aux données ni à la configuration existante. C'est aussi la commande de mise à jour.
+
+Ensuite, ouvre `https://bot.tondomaine.fr` : le premier compte créé est le propriétaire du serveur (étape 5).
+
+---
+
 ## 2. Préparer le serveur
 
 ```bash
