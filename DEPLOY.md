@@ -281,9 +281,11 @@ Aucun nom de domaine, aucun port ouvert sur Internet. L'application n'est joigna
    docker compose up -d bot      # uniquement le service bot
    ```
 
-   Puis rends-le joignable sur le réseau Tailscale en publiant le port sur l'interface `tailscale0` :
+   Puis rends-le joignable en publiant le port — **écoute sur le réseau
+   Tailscale uniquement**, pas sur Internet :
 
    ```bash
+   cd /opt/instava
    docker compose down
    ```
 
@@ -291,22 +293,34 @@ Aucun nom de domaine, aucun port ouvert sur Internet. L'application n'est joigna
 
    ```yaml
    ports:
-     - "8080:8080"
+     # 100.x.y.z = l'adresse Tailscale du VPS. Le bot n'est alors joignable
+     # que depuis tes appareils du même réseau Tailscale, jamais depuis Internet.
+     - "100.x.y.z:8080:8080"
    ```
 
    ```bash
    docker compose up -d bot
    ```
 
-4. Depuis le téléphone, ouvre `http://100.x.y.z:8080`.
+4. Depuis le téléphone (Tailscale activé), ouvre `http://100.x.y.z:8080`.
 
-   ⚠️ En HTTP simple, le navigateur refuse les cookies `Secure`. Ajoute cette ligne au `.env` **uniquement dans ce cas** :
+   ⚠️ **En HTTP simple, le cookie de session ne doit pas être `Secure`.** Le
+   navigateur refuserait sinon de le stocker et la connexion échouerait en
+   boucle, sans message clair.
 
-   ```ini
-   INSTAVA_SECURE_COOKIES=false
+   ⚠️ **La ligne dans `.env` ne suffit pas** : `docker-compose.yml` fixe
+   `INSTAVA_SECURE_COOKIES: "true"` en dur dans la section `environment` du
+   service `bot`, et cette valeur **écrase** celle du `.env`. Il faut éditer
+   `docker-compose.yml` :
+
+   ```yaml
+   environment:
+     # ... lignes existantes ...
+     INSTAVA_SECURE_COOKIES: "false"   # ← remplacer "true" par "false"
    ```
 
-   Puis `docker compose up -d bot`.
+   Puis `docker compose up -d bot` (le conteneur doit être recréé, pas
+   seulement redémarré : `docker compose restart` ne relit pas le compose).
 
 5. Pour un HTTPS local (recommandé), garde Caddy mais sans domaine public :
 
@@ -321,7 +335,12 @@ Aucun nom de domaine, aucun port ouvert sur Internet. L'application n'est joigna
 
    Installe le certificat racine de Caddy (`/data/caddy/pki/authorities/local/root.crt`) sur le téléphone, puis ouvre `https://100.x.y.z`.
 
-**Sécurité** : avec Tailscale, le bot n'est jamais exposé à Internet — c'est le mode le plus sûr, et il fonctionne même derrière un routeur sans IP fixe.
+**Sécurité** : avec Tailscale, le bot n'est jamais exposé à Internet — c'est le mode le plus sûr, et il fonctionne même derrière un routeur sans IP fixe. Une IP publique avec le port 8080 ouvert expose au minimum la page de connexion à toute l'Internet, et fait circuler ton mot de passe en clair (HTTP).
+
+**Quelle adresse mettre dans l'extension ?** Celle du §7 : `100.x.y.z:8080`,
+puisque le téléphone et l'ordinateur sont sur le même réseau Tailscale. C'est
+la seule qui reste privée. Une IP publique ne fonctionne que si tu as ouvert
+le port dans le pare-feu de ton hébergeur — et elle est visible de tous.
 
 ---
 
